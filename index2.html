@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dashboard Laporan Desa</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<style>
+body { font-family:'Segoe UI', sans-serif; margin:0; padding:0; background:#f4f4f9; }
+header { background:#dd0f0f; color:white; padding:15px; text-align:center; font-size:1.8rem; }
+#digitalClockLED { text-align:center; font-size:3rem; color:#dd0f0f; margin:10px 0; font-family: 'Courier New', monospace; }
+#hapusSemuaBtn { display:block; margin:10px auto; background:#c00c0c; color:white; border:none; border-radius:5px; padding:10px 20px; cursor:pointer; }
+#map { height:400px; margin:10px 20px; border-radius:10px; }
+#listLaporan { margin:10px 20px; display:grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap:15px; }
+div.laporan { background:white; border-radius:10px; padding:15px 20px; box-shadow:0 2px 8px rgba(0,0,0,0.1); }
+</style>
+</head>
+<body>
+
+<header>PEMANTAUAN LAPORAN KONDISI DARURAT SIAGA DESA</header>
+<div id="digitalClockLED"></div>
+<button id="hapusSemuaBtn">Hapus Semua Laporan Lama</button>
+<div id="map"></div>
+<div id="listLaporan"></div>
+
+<!-- Audio alarm -->
+<audio id="alarmAudio"></audio>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.9.0/firebase-app.js";
+import { getDatabase, ref, onChildAdded, onChildChanged, remove } from "https://www.gstatic.com/firebasejs/12.9.0/firebase-database.js";
+
+// ===== Firebase config =====
+const firebaseConfig = {
+  apiKey: "AIzaSyDBQ2Yz4PR_kFs4vVt8R4ZJ8F5f2tFcq30",
+  authDomain: "siagadesaku.firebaseapp.com",
+  databaseURL: "https://siagadesaku-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "siagadesaku",
+  storageBucket: "siagadesaku.appspot.com",
+  messagingSenderId: "941122631649",
+  appId: "1:941122631649:web:217132b7b1d2bfee0384a0"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+
+// ===== Map =====
+const map = L.map('map').setView([-7.923,114.212], 13);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+
+// ===== Variabel =====
+const laporanRef = ref(db,"laporan");
+const markers = {};
+const listDiv = document.getElementById("listLaporan");
+const alarmAudio = document.getElementById("alarmAudio");
+
+// ===== Suara alarm per kondisi =====
+const suaraKondisi = {
+  "Pencurian": "audio/pencurian.mp3",
+  "Banjir": "audio/banjir.mp3",
+  "Longsor": "audio/longsor.mp3",
+  "Kebakaran": "audio/kebakaran.mp3",
+  "Kecelakaan": "audio/kecelakaan.mp3",
+  "Lainnya": "audio/lainnya.mp3"
+};
+
+// ===== Unlock audio browser =====
+document.body.addEventListener("click", () => {
+  alarmAudio.play().then(()=>alarmAudio.pause()).catch(()=>{});
+}, {once:true});
+
+// ===== Listener laporan baru =====
+onChildAdded(laporanRef, snapshot => {
+  const lap = snapshot.val();
+  const id = snapshot.key;
+
+  const lat = Number(lap.lat);
+  const lon = Number(lap.lon);
+
+  // Tambahkan marker jika belum ada
+  if(!markers[id]){
+    const marker = L.marker([lat, lon]).addTo(map)
+      .bindPopup(`<b>${lap.kondisi}</b><br>Nama: ${lap.nama}<br>RT/RW: ${lap.rt}/${lap.rw}<br>Dusun/Desa: ${lap.dusun}/${lap.desa}<br>Tanggal/Jam: ${lap.tanggal} ${lap.jam}<br>Keterangan: ${lap.keterangan}<br>Status: ${lap.status}`);
+    markers[id] = marker;
+    map.setView([lat, lon],16);
+    marker.openPopup();
+  }
+
+  // Mainkan suara alarm
+  if(suaraKondisi[lap.kondisi]){
+    alarmAudio.src = suaraKondisi[lap.kondisi];
+    alarmAudio.play().catch(()=>{});
+  }
+
+  // Tambahkan ke list dashboard
+  const div = document.createElement("div");
+  div.className = "laporan";
+  div.id = `lap-${id}`;
+  div.innerHTML = `
+    <b>${lap.kondisi}</b><br>
+    Nama: ${lap.nama}<br>
+    RT/RW: ${lap.rt}/${lap.rw}<br>
+    Dusun/Desa: ${lap.dusun}/${lap.desa}<br>
+    Tanggal/Jam: ${lap.tanggal} ${lap.jam}<br>
+    Keterangan: ${lap.keterangan}<br>
+    Status: <span id="status-${id}">${lap.status}</span><br>
+    Tindak Lanjut: <span id="ket-${id}">${lap.tindakLanjut || '-'}</span>
+  `;
+  listDiv.prepend(div);
+});
+
+// ===== Listener update realtime =====
+onChildChanged(laporanRef, snapshot => {
+  const lap = snapshot.val();
+  const id = snapshot.key;
+  const statusEl = document.getElementById(`status-${id}`);
+  const ketEl = document.getElementById(`ket-${id}`);
+  if(statusEl) statusEl.innerText = lap.status;
+  if(ketEl) ketEl.innerText = lap.tindakLanjut || '-';
+});
+
+// ===== Hapus semua laporan =====
+document.getElementById("hapusSemuaBtn").addEventListener("click",()=>{
+  if(confirm("Yakin hapus semua laporan lama?")){
+    remove(laporanRef).then(()=>{listDiv.innerHTML=""; alert("Berhasil dihapus")});
+  }
+});
+
+// ===== Jam digital =====
+const clockLED = document.getElementById("digitalClockLED");
+function updateClockLED(){
+  const now = new Date();
+  clockLED.innerText = now.toLocaleTimeString('id-ID');
+}
+setInterval(updateClockLED,1000);
+updateClockLED();
+
+</script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</body>
+</html>
